@@ -1,4 +1,4 @@
-import csv,json,warnings,itertools,time,sys
+import csv,json,warnings,sys
 from pathlib import Path
 import numpy as np
 from scipy.optimize import linear_sum_assignment
@@ -6,18 +6,21 @@ from sklearn.model_selection import StratifiedKFold
 from sklearn.preprocessing import normalize
 from sklearn.linear_model import LogisticRegression
 from sklearn.svm import SVC
-from sklearn.metrics import f1_score,accuracy_score,classification_report,confusion_matrix
+from sklearn.metrics import f1_score,accuracy_score,classification_report
 from threadpoolctl import threadpool_limits
 warnings.filterwarnings('ignore',category=FutureWarning)
 threadpool_limits(2)
 R=Path(__file__).parent;P=R/'v3';variant=sys.argv[1] if len(sys.argv)>1 else 'q8'
 z=np.load(P/'dino_features.npz');w=np.load(P/('clipfp16_features.npz' if variant=='fp16both' else 'clip_features.npz'));y=z['labels'][:378];ids=z['ids'];counts=np.bincount(y,minlength=10)
-assert np.array_equal(ids,w['ids'])
+assert len(ids) == 756 and np.array_equal(ids, w['ids'])
+assert np.array_equal(z['labels'], w['labels'])
+assert np.all((0 <= y) & (y < 10)) and np.all(z['labels'][378:] == -1)
 def unit(a):return normalize(a)
 d=unit(z['features'].mean(1));dp=unit(z['patches'].mean(1));c=unit(w['features'].mean(1))
 features={'dino':d,'dinop':unit(np.concatenate([d,dp],1)),'clip':c,'fusion':unit(np.concatenate([d,c],1)),'fusionp':unit(np.concatenate([unit(np.concatenate([d,dp],1)),c],1))}
 models=[(f,a) for f in features for a in ['lr10','lr100','lr100b','svm10']]
 zerop=np.load(P/('zero_shot_'+variant+'.npz' if variant!='q8' else 'zero_shot.npz'))['prob']
+assert zerop.shape == (len(ids), 10) and np.isfinite(zerop).all()
 features['zero']=c
 models+=[('zero','fixed')]+[(f,'lr100_z'+str(w)) for f in ['dino','clip','fusion'] for w in [25,50,75]]
 models+=[('fusion','lr100b_z'+str(w)) for w in [25,50,75]]
@@ -88,8 +91,20 @@ testprob=predict((best['feature'],best['model']),np.arange(378),np.arange(378,75
 with (P/'submission_v3.csv').open('w',newline='',encoding='utf-8') as f:
  wr=csv.writer(f);wr.writerow(['image_id','label']);wr.writerows(zip(ids[378:],map(int,testpred)))
 oof=np.load(P/f"oof_{variant}_{best['feature']}_{best['model']}_2026.npz")[best['rule']]
-summary={'best':best,'all_results':results,'repeated':combos,'nested':{'overall':score(y,nested_pred),'folds':nested,'class_report':classification_report(y,nested_pred,output_dict=True,zero_division=0)},'selected_class_report':classification_report(y,oof,output_dict=True,zero_division=0),'train_counts':counts.tolist(),'pred_counts':np.bincount(testpred,minlength=10).tolist(),'official_v1':{'f1':.2544,'correct':162},'official_v2':{'f1':.5018,'correct':245,'class_f1':[.643,.820,.524,.100,.500,.308,.556,.250,.787,.531]},'test_labels_available':False}
-summary['precision']=variant
+summary = {
+    'best': best,
+    'all_results': results,
+    'repeated': combos,
+    'nested': {
+        'overall': score(y, nested_pred),
+        'folds': nested,
+        'class_report': classification_report(y, nested_pred, output_dict=True, zero_division=0)
+    },
+    'selected_class_report': classification_report(y, oof, output_dict=True, zero_division=0),
+    'train_counts': counts.tolist(),
+    'pred_counts': np.bincount(testpred, minlength=10).tolist(),
+    'precision': variant,
+}
 (P/'results_v3.json').write_text(json.dumps(summary,indent=2))
 np.savez_compressed(P/'final_predictions.npz',testprob=testprob,testpred=testpred,nested_pred=nested_pred)
 print('FINAL',best,'NESTED',summary['nested']['overall'],flush=True)

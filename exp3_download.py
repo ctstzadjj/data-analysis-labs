@@ -43,8 +43,10 @@ def model(name):
  repo,file=spec[name]
  get(f'https://huggingface.co/{repo}/resolve/main/{file}',P/(name+'.onnx'))
  get(f'https://huggingface.co/{repo}/resolve/main/preprocessor_config.json',P/(name+'_preprocessor.json'))
- if name=='cliptext':get(f'https://huggingface.co/{repo}/resolve/main/tokenizer.json',P/'tokenizer.json')
+
  return name
 with ThreadPoolExecutor(max_workers=2) as ex:list(ex.map(model,spec))
+if any(k in spec for k in ('cliptext', 'cliptextfp16')):
+ get('https://huggingface.co/Xenova/clip-vit-base-patch32/resolve/main/tokenizer.json', P/'tokenizer.json')
 manifest={k:{'repo':v[0],'file':v[1],'sha256':hashlib.sha256((P/(k+'.onnx')).read_bytes()).hexdigest()} for k,v in spec.items()}
 (P/('model_sources_'+','.join(spec)+'.json')).write_text(json.dumps(manifest,indent=2))

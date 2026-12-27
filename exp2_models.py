@@ -1,5 +1,4 @@
 """Reproduce Titanic KNN and manually implemented ANN experiment."""
-import json, platform, time
 from pathlib import Path
 import numpy as np
 import pandas as pd
@@ -9,16 +8,6 @@ DATA = ROOT / "data" / "exp2"
 SEED, EPOCHS, BATCH = 20261102, 450, 32
 KS = (3, 5, 7, 11)
 RATES = (0.1, 0.01, 0.001, 0.0001)
-
-def read_inputs():
-    tr = pd.read_csv(DATA / "titanic_student_train_polluted.csv")
-    te = pd.read_csv(DATA / "titanic_student_test_polluted.csv")
-    ytest = pd.read_csv(DATA / "titanic_teacher_test_ground_truth.csv")
-    assert len(tr) == 445 and len(te) == len(ytest) == 446
-    assert list(tr.columns) == ["Survived", *te.columns]
-    assert list(ytest.columns) == ["Survived"]
-    assert set(tr.Survived) == set(ytest.Survived) == {0, 1}
-    return tr, te, ytest.Survived.to_numpy(dtype=int)
 
 def clean(df):
     d = pd.DataFrame(index=df.index)
@@ -38,13 +27,6 @@ def clean(df):
     d["Cabin"] = cabin.fillna("Unknown").replace("", "Unknown")
     d["Deck"] = cabin.str[0].where(cabin.str[0].isin(list("ABCDEFG")), "Unknown")
     return d
-
-def audit(raw, cleaned):
-    return [{"column": c, "raw_missing": int(raw[c].isna().sum()),
-             "clean_missing": int(cleaned[c].isna().sum()),
-             "raw_unique": int(raw[c].nunique(dropna=True)),
-             "clean_unique": int(cleaned[c].nunique(dropna=True))}
-            for c in raw.columns if c != "Survived"]
 
 class Preprocessor:
     def fit(self, d):
@@ -130,42 +112,10 @@ class ANN:
         return (self.forward(x)[-1].ravel()>=0.5).astype(int)
 
 def run():
-    raw,raw_test,truth=read_inputs()
-    tr,te=clean(raw),clean(raw_test)
-    prep=Preprocessor().fit(tr)
-    x,xt=prep.transform(tr),prep.transform(te)
-    y=raw.Survived.to_numpy(dtype=int)
-    knn=[]
-    for k in KS:
-        timings=[]
-        for _ in range(31):
-            t=time.perf_counter();pred=knn_predict(x,y,xt,k)
-            timings.append(time.perf_counter()-t)
-        knn.append({"k":k,"seconds_median":float(np.median(timings[1:])),
-                    "correct":int((pred==truth).sum()),"accuracy":float((pred==truth).mean())})
-    ann=[]
-    for rate in RATES:
-        model=ANN(x.shape[1],SEED)
-        rng=np.random.default_rng(SEED+1)
-        losses=[model.loss(x,y)];t=time.perf_counter()
-        for epoch in range(EPOCHS):
-            order=rng.permutation(len(y))
-            for batch in np.array_split(order,range(BATCH,len(y),BATCH)):
-                model.step(x[batch],y[batch],rate)
-            losses.append(model.loss(x,y))
-        pred=model.predict(xt)
-        ann.append({"learning_rate":rate,"seconds_training":time.perf_counter()-t,
-                    "correct":int((pred==truth).sum()),"accuracy":float((pred==truth).mean()),
-                    "initial_loss":losses[0],"final_loss":losses[-1],"losses":losses})
-    result={"seed":SEED,"train_rows":len(tr),"test_rows":len(te),
-            "train_positive":int(y.sum()),"test_positive":int(truth.sum()),
-            "features":prep.names,"train_columns":audit(raw,tr),"test_columns":audit(raw_test,te),
-            "knn":knn,"ann":ann,"ann_architecture":[x.shape[1],16,8,1],
-            "ann_epochs":EPOCHS,"ann_batch":BATCH,
-            "knn_timing":"median of 30 runs after warmup; full 446-row prediction per run",
-            "versions":{"Python":platform.python_version(),"NumPy":np.__version__,"pandas":pd.__version__}}
-    (ROOT/"results.json").write_text(json.dumps(result,ensure_ascii=False,indent=2),encoding="utf-8")
-    print(json.dumps({"features":len(prep.names),"knn":knn,"ann":[{k:v for k,v in a.items() if k!="losses"} for a in ann]},indent=2))
-    return result
+    """Use the same prediction and evaluation path for both command-line entries."""
+    from exp2_evaluate import main
+    return main()
 
-if __name__=="__main__":run()
+
+if __name__ == "__main__":
+    run()

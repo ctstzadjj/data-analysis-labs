@@ -82,6 +82,7 @@ def main():
     assert len(raw) == 445 and len(test) == 446
     assert list(raw.columns) == ['Survived', *test.columns]
     y = raw.Survived.to_numpy(dtype=int)
+    assert set(raw.Survived) == {0, 1}
     tr, te = m.clean(raw), m.clean(test)
     prep = m.Preprocessor().fit(tr)
     x, xt = prep.transform(tr), prep.transform(te)
@@ -126,13 +127,25 @@ def main():
                             training_seconds=train_seconds,
                             prediction_seconds=float(np.median(prediction_times)),
                             train=metrics(y, train_pred), predictions=test_pred.tolist()))
-    # Ground truth is opened only after all predictions are complete.
-    truth_frame = pd.read_csv(m.DATA/'titanic_teacher_test_ground_truth.csv')
-    assert list(truth_frame.columns) == ['Survived'] and len(truth_frame) == 446
-    truth = truth_frame.Survived.to_numpy(dtype=int)
-    assert set(y) == set(truth) == {0, 1}
-    for row in knn+network:
-        row['test'] = metrics(truth, np.array(row['predictions']))
+    # Freeze the eight predictions before opening optional evaluation labels.
+    prediction_columns = {f"knn_{row['k']}": row["predictions"] for row in knn}
+    prediction_columns.update({f"ann_{row['rate']}": row["predictions"] for row in network})
+    pd.DataFrame(prediction_columns).to_csv(ROOT / "predictions_v2.csv", index=False)
+    labels = m.DATA / "titanic_teacher_test_ground_truth.csv"
+    label_counts = dict(train_0=int((y == 0).sum()), train_1=int(y.sum()))
+    inputs = [m.DATA / f"titanic_student_{part}_polluted.csv" for part in ("train", "test")]
+    if labels.is_file():
+        truth_frame = pd.read_csv(labels)
+        if (list(truth_frame.columns) != ["Survived"] or len(truth_frame) != len(test)
+                or not truth_frame.Survived.isin([0, 1]).all()):
+            raise ValueError("Expected one binary Survived label per test row.")
+        truth = truth_frame.Survived.to_numpy(dtype=int)
+        label_counts.update(test_0=int((truth == 0).sum()), test_1=int(truth.sum()))
+        inputs.append(labels)
+        for row in knn + network:
+            row["test"] = metrics(truth, np.array(row["predictions"]))
+    else:
+        print("No test labels supplied. Saved predictions without test metrics.")
     anomalous = []
     for c in ['Age', 'SibSp', 'Parch', 'Fare']:
         for name, r, cleaned in [('train', raw, tr), ('test', test, te)]:
@@ -144,23 +157,9 @@ def main():
     for name, frame in [('train', tr), ('test', te)]:
         unknown.append(dict(dataset=name, **{c:int((frame[c]=='Unknown').sum())
                        for c in ['Pclass', 'Sex', 'Embarked', 'Cabin', 'Deck']}))
-    fingerprints = {p.name:hashlib.sha256(p.read_bytes()).hexdigest()
-                    for p in m.DATA.glob('*.csv')}
-    old_path = ROOT/'reference_results.json'
-    if not old_path.exists():
-        old_path = ROOT/'reference_results.json'
-    reproducibility = {}
-    if old_path.exists():
-        old = json.loads(old_path.read_text(encoding='utf-8'))
-        reproducibility = dict(knn_correct_match=all(a['test']['correct']==b['correct']
-                     for a,b in zip(knn,old['knn'])),
-                     ann_correct_match=all(a['test']['correct']==b['correct']
-                     for a,b in zip(network,old['ann'])),
-                     maximum_curve_difference=float(max(np.max(np.abs(np.array(a['losses'])-b['losses']))
-                     for a,b in zip(network,old['ann']))))
+    fingerprints = {p.name: hashlib.sha256(p.read_bytes()).hexdigest() for p in inputs}
     result = dict(rows=dict(train=len(raw), test=len(test), train_after=len(tr), test_after=len(te)),
-                  label_counts=dict(train_0=int((y==0).sum()),train_1=int(y.sum()),
-                                    test_0=int((truth==0).sum()),test_1=int(truth.sum())),
+                  label_counts=label_counts,
                   audits=dict(train=table(raw,tr,filled_frame(tr,prep)),
                               test=table(test,te,filled_frame(te,prep))),
                   invalid=anomalous, unknown=unknown, features=prep.names,
@@ -171,17 +170,19 @@ def main():
                   duplicates=dict(train=int(raw.duplicated(subset=test.columns).sum()),
                                   test=int(test.duplicated().sum())),
                   knn=knn, ann=network, gradient_check=check,
-                  reproducibility=reproducibility, input_sha256=fingerprints,
+                  input_sha256=fingerprints,
                   settings=dict(seed=m.SEED, shuffle_seed=m.SEED+1,
                                 epochs=m.EPOCHS,batch=m.BATCH,dimensions=[x.shape[1],16,8,1]),
                   environment=dict(python=platform.python_version(),os=platform.platform(),
                                    processor=platform.processor(),
                                    versions={p:importlib.metadata.version(p)
-                                   for p in ['numpy','pandas','reportlab','pypdf']}))
+                                   for p in ['numpy','pandas']}))
     (ROOT/'results_v2.json').write_text(json.dumps(result,ensure_ascii=False,indent=2),encoding='utf-8')
-    print(json.dumps(dict(knn=[(a['k'],a['test']) for a in knn],
-                          ann=[(a['rate'],a['train']['accuracy'],a['test']) for a in network],
-                          gradient=check, reproduction=reproducibility),indent=2))
+    print(json.dumps(dict(knn=[(a['k'], a.get('test')) for a in knn],
+                          ann=[(a['rate'], a['train']['accuracy'], a.get('test')) for a in network],
+                          gradient=check), indent=2))
+    return result
+
 
 if __name__ == '__main__':
     main()

@@ -1,0 +1,35 @@
+# Local data, weights and feature caches
+/data/
+/v3/
+*.csv
+*.npy
+*.npz
+*.onnx
+*.pt
+*.pth
+*.pkl
+*.joblib
+
+# Experiment outputs
+*.log
+/submit*.txt
+/titanic_loss_curves.png
+/training_metrics.json
+/validation_reproduced.json
+/results*.json
+/reference_results.json
+
+# Local environment and editor files
+__pycache__/
+*.py[cod]
+.venv/
+venv/
+.env
+.env.*
+.idea/
+.vscode/
+.DS_Store
+Thumbs.db
+*.zip
+*.docx
+*.pdf

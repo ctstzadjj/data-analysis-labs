@@ -7,5 +7,3 @@ Pillow>=10
 onnxruntime>=1.21
 onnx>=1.17
 threadpoolctl>=3.5
-reportlab>=4.2
-pypdf>=5
